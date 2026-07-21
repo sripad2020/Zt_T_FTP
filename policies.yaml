@@ -1,0 +1,89 @@
+# Zero Trust Peer-to-Peer SFTP Platform — Default Policies
+# Copy this file to the peer directory and modify to enforce your security posture.
+
+file:
+  # Maximum file size in bytes (default: 1 GB)
+  max_size_bytes: 1073741824
+
+  # File extensions unconditionally rejected
+  banned_extensions:
+    - .exe
+    - .com
+    - .bat
+    - .cmd
+    - .sh
+    - .vbs
+    - .ps1
+    - .msi
+    - .dll
+    - .scr
+    - .pif
+    - .jar   # Remove if JAR files are needed in your environment
+
+  # Allowed MIME types (empty list = allow all)
+  allowed_mime_types: []
+
+  # Risk score threshold: above this score → Quarantine
+  max_risk_score: 80
+
+  # Risk score threshold: above this score → RequireApproval
+  approval_risk_score: 50
+
+  # Action when DLP patterns trigger: Allow | Reject | RequireApproval | Quarantine
+  dlp_action: RequireApproval
+
+  # Action when malware is detected: Quarantine | Reject
+  malware_action: Quarantine
+
+  # Optional: directory containing YARA rule files (.yar)
+  # yara_rules_dir: ./yara_rules
+
+  # Enable subprocess sandbox for unknown files (experimental)
+  sandbox_enabled: false
+
+network:
+  # List of allowed source CIDRs (empty = allow all)
+  # Example: ["192.168.1.0/24", "10.0.0.0/8"]
+  allowed_cidrs: []
+
+  # Explicit list of trusted peer IDs (empty = allow any authenticated peer)
+  trusted_peer_ids: []
+
+  # Maximum session duration in seconds
+  max_session_duration_seconds: 3600
+
+  # Heartbeat frequency in seconds
+  heartbeat_interval_seconds: 30
+
+  # Number of missed heartbeats before session revocation
+  heartbeat_max_misses: 3
+
+  # Maximum age of a Network Trust Signature in seconds (replay window)
+  replay_window_seconds: 30
+
+auth:
+  # Enforce Mutual TLS (both peers must present certificates)
+  require_mtls: true
+
+  # Validate device trust identity on every connection
+  require_device_trust: true
+
+  # Validate Network Trust Signature on every request
+  require_nts: true
+
+  # Enable certificate pinning (reject certs not signed by known CA)
+  cert_pinning_enabled: true
+
+  # Session token TTL in seconds
+  session_token_ttl_seconds: 3600
+
+# Custom rules — evaluated in order of priority (lower = higher priority)
+rules: []
+# Example custom rule:
+# - name: block_large_executables
+#   enabled: true
+#   priority: 10
+#   conditions:
+#     extension: .exe
+#     min_size: 1048576
+#   action: Quarantine

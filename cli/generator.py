@@ -1,0 +1,145 @@
+"""
+Peer Package Generator — Zero Trust Peer-to-Peer SFTP Platform
+
+Generates a self-contained installable installer script for a client peer.
+The installer bundles the full source, CA certificate, SSH authorized_keys,
+and config.yaml into a single Python file that any client can run.
+"""
+import os
+import sys
+import logging
+import zipfile
+import datetime
+from pathlib import Path
+
+from ztsftp.core.config import ConfigManager
+
+logger = logging.getLogger("ztsftp.generator")
+
+BUNDLE_MARKER = b"# --- ZTSFTP_BUNDLE_START ---\n"
+
+# The installer Python code — written as a raw byte string so there are NO
+# format-string escaping issues with curly braces.
+INSTALLER_SCRIPT = """\
+#!/usr/bin/env python3
+# ZTSFTP Client Peer Installer -- auto-generated
+# Run: python peer_installer.py [--target DIR] [--serve]
+import os, sys, io, zipfile, subprocess, argparse
+from pathlib import Path
+
+MARKER = b"# --- ZTSFTP_BUNDLE_START ---\\n"
+
+def extract():
+    data = Path(__file__).read_bytes()
+    idx = data.rfind(MARKER)
+    if idx == -1:
+        print("ERROR: Bundle marker not found. File corrupted."); sys.exit(1)
+    with zipfile.ZipFile(io.BytesIO(data[idx + len(MARKER):])) as zf:
+        zf.extractall(target)
+    print("[1/4] Bundle extracted to: " + str(target))
+
+def install_deps():
+    subprocess.check_call([sys.executable, "-m", "pip", "install",
+                           "--quiet", "pyyaml", "asyncssh", "cryptography", "aiohttp"])
+    print("[2/4] Dependencies installed.")
+
+def init_peer():
+    r = subprocess.run([sys.executable, "-m", "ztsftp.main", "--init"], cwd=str(target))
+    if r.returncode != 0:
+        print("WARNING: Peer already initialized or error during init.")
+    print("[3/4] Peer identity initialized.")
+
+parser = argparse.ArgumentParser(description="ZTSFTP Client Peer Installer")
+parser.add_argument("--target", default="./ztsftp_peer")
+parser.add_argument("--serve", action="store_true")
+args = parser.parse_args()
+target = Path(args.target)
+target.mkdir(parents=True, exist_ok=True)
+
+print("=" * 55)
+print("  Zero Trust P2P SFTP - Client Peer Installer")
+print("=" * 55)
+
+extract()
+install_deps()
+init_peer()
+print("[4/4] Done! Run with: python -m ztsftp.main --serve")
+if args.serve:
+    os.chdir(str(target))
+    os.execv(sys.executable, [sys.executable, "-m", "ztsftp.main", "--serve"])
+"""
+
+
+class PackageGenerator:
+    """Generates a distributable peer package as a single self-extracting Python installer."""
+
+    def __init__(self, config_manager: ConfigManager):
+        self.config = config_manager
+        self.cfg = config_manager.get_config()
+
+    def generate_package(self, output_dir: str = "dist") -> Path:
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+
+        peer_id = self.cfg.peer_id
+        zip_path      = out_path / f"ztsftp_client_{peer_id}.zip"
+        installer_path = out_path / f"ztsftp_client_{peer_id}_installer.py"
+
+        logger.info(f"Generating peer package for {peer_id}...")
+        print(f"\n[PackageGenerator] Building package for peer: {peer_id}")
+
+        # ── Step 1: Build ZIP bundle ──────────────────────────────
+        source_root = Path(__file__).parent.parent.parent  # project root
+
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            # All ztsftp source code
+            ztsftp_pkg = source_root / "ztsftp"
+            if ztsftp_pkg.exists():
+                for py_file in ztsftp_pkg.rglob("*.py"):
+                    zf.write(py_file, py_file.relative_to(source_root))
+            print(f"  [OK] Source code bundled")
+
+            # config.yaml
+            cfg_file = Path(self.config.config_path)
+            if cfg_file.exists():
+                zf.write(cfg_file, "config.yaml")
+                print(f"  [OK] config.yaml bundled")
+
+            # CA certificate only (client generates its own private key)
+            ca_cert = Path(self.cfg.certs_dir) / "ca_cert.pem"
+            if ca_cert.exists():
+                zf.write(ca_cert, "bootstrap_certs/ca_cert.pem")
+                print(f"  [OK] CA certificate bundled (trust anchor)")
+
+            # SSH authorized_keys
+            auth_keys = Path(self.cfg.keys_dir) / "authorized_keys"
+            if auth_keys.exists():
+                zf.write(auth_keys, "bootstrap_keys/authorized_keys")
+                print(f"  [OK] SSH authorized_keys bundled")
+
+            # policies.yaml
+            policies = source_root / "policies.yaml"
+            if policies.exists():
+                zf.write(policies, "policies.yaml")
+                print(f"  [OK] policies.yaml bundled")
+
+        print(f"  [OK] ZIP bundle: {zip_path}")
+
+        # ── Step 2: Build self-extracting installer ───────────────
+        # Write: Python installer code + bundle marker + zip bytes
+        with open(installer_path, "wb") as f:
+            # Header comment
+            ts = datetime.datetime.utcnow().isoformat()
+            header = f"# Generated by ztsftp peer {peer_id} at {ts}\n".encode()
+            f.write(header)
+            f.write(INSTALLER_SCRIPT.encode("utf-8"))
+            f.write(b"\n")
+            f.write(BUNDLE_MARKER)
+            with open(zip_path, "rb") as zf:
+                f.write(zf.read())
+
+        print(f"  [OK] Installer created: {installer_path}")
+        print(f"\n[PackageGenerator] Distribute this file to your client:")
+        print(f"    {installer_path.resolve()}")
+        print(f"  Client installs with: python {installer_path.name}")
+        return installer_path

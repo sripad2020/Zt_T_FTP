@@ -1,0 +1,17 @@
+certs_dir: .ztsftp/certs
+data_dir: .ztsftp/data
+encryption:
+  file_encryption: AES-256-GCM
+  integrity: SHA-512
+  message_authentication: HMAC-SHA-512
+  tls_version: TLSv1.3
+keys_dir: .ztsftp/keys
+logs_dir: .ztsftp/logs
+network:
+  allowed_interfaces: []
+  allowed_networks: []
+  default_lan_ip: 0.0.0.0
+  external_port: 334
+  internal_port: 443
+  trusted_peers: []
+peer_id: 1774391e
